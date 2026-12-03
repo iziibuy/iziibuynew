@@ -158,7 +158,7 @@ class ApiElavonPayment
                 'originUrl' => $this->checkoutJsOriginUrl(),
                 'defaultLanguageTag' => 'en-US',
                 'customFields' => $customFields,
-                'doCreateTransaction' => true, 
+                'doCreateTransaction' => true,
                 'doThreeDSecure' => 1,
                 'hppType' => 'hostedPaymentFields',
             ];
@@ -560,22 +560,43 @@ class ApiElavonPayment
         return $payload;
     }
 
+    /**
+     * Resolve the sale transaction for a returned hosted payment session.
+     *
+     * The payment session is created with doCreateTransaction=true, so Elavon's
+     * hosted page usually creates (and charges) the sale itself. In that case we
+     * must use that transaction instead of creating a second sale, which Elavon
+     * rejects and which used to send charged customers to the failed page.
+     *
+     * @return array{id:?string,state:bool}
+     */
     public function processPayment($id)
     {
+        $payment_session_response = $this->elavon->getPaymentSession($id);
+        $existingTransactionHref = $payment_session_response->getTransaction();
 
-        if ($this->order->elavon_transaction_id) {
-            $sale_transcation_create_response = $this->elavon->getTransaction($this->order->elavon_transaction_id);
+        if ($existingTransactionHref) {
+            $transactionId = $this->parseUrl((string) $existingTransactionHref);
+            $transaction = $this->elavon->getTransaction($transactionId);
         } else {
-
-            $payment_session_response = $this->elavon->getPaymentSession($id);
-
             $sale_transcation_create_body = $this->makeTransactionCreateBody($payment_session_response);
-            $sale_transcation_create_response = $this->elavon->createSaleTransaction($sale_transcation_create_body);
+            $transaction = $this->elavon->createSaleTransaction($sale_transcation_create_body);
         }
 
+        $state = $transaction->getState();
+        $isPaid = $state !== null && ($state->isCaptured() || $state->isAuthorized());
+
+        Log::info('Elavon API order: payment session processed', [
+            'order_id' => $this->order->id,
+            'session_id' => $id,
+            'used_existing_transaction' => (bool) $existingTransactionHref,
+            'transaction_id' => $transaction->getId(),
+            'is_paid' => $isPaid,
+        ]);
+
         return [
-            'id' => $sale_transcation_create_response->getId(),
-            'state' => $sale_transcation_create_response->getState()->isCaptured() || $sale_transcation_create_response->getState()->isAuthorized(),
+            'id' => $transaction->getId(),
+            'state' => $isPaid,
         ];
     }
 

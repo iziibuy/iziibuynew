@@ -162,6 +162,11 @@ class CallbackController extends Controller
         try {
 
             $order = ExternalOrder::where('payment_id', $request->sessionId)->first();
+
+            if (strtoupper((string) $order->status) === 'COMPLETED') {
+                return redirect()->to($order->success_redirect_url.'?order='.$order->orderId.'&payment_id='.$order->payment_id);
+            }
+
             $response = (new ApiElavonPayment($order))->processPayment($request->sessionId);
             $order->response = $response['id'];
 
