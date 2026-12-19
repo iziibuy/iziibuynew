@@ -9,6 +9,7 @@ use App\Elavon\Converge2\Response\PaymentSessionResponse;
 use App\Models\ExternalOrder;
 use App\Models\Order;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 class ApiElavonPayment
 {
@@ -435,6 +436,27 @@ class ApiElavonPayment
             'payment_id' => $sessionId,
             'response' => $transactionId,
         ]);
+
+        return [
+            'status' => true,
+            'redirect_url' => $this->successRedirectUrl($transactionId),
+            'message' => null,
+            'transaction_id' => $transactionId,
+        ];
+    }
+
+    /**
+     * Mark the order paid after an Apple Pay / Google Pay transaction was approved by Elavon.
+     *
+     * @return array{status: bool, redirect_url: string, message: ?string, transaction_id: ?string}
+     */
+    public function completeWalletPayment(string $transactionId): array
+    {
+        $this->order->update(array_filter([
+            'status' => 'COMPLETED',
+            'paid_at' => Schema::hasColumn($this->order->getTable(), 'paid_at') ? now() : null,
+            'response' => $transactionId,
+        ]));
 
         return [
             'status' => true,

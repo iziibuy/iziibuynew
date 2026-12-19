@@ -7,6 +7,7 @@ use App\Models\PaymentMethodAccess;
 use App\Payment\Elavon\ApiElavonPayment;
 use App\Payment\Elavon\CheckoutJsTheme;
 use App\Payment\Elavon\CheckoutJsWallets;
+use App\Payment\Elavon\ElavonWalletGateway;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -57,6 +58,11 @@ class ElavonCheckoutJsController extends Controller
             'companyLogo' => $theme->logoUrl(is_string($pluginLogo) && $pluginLogo !== '' ? $pluginLogo : null),
             'checkoutTheme' => $theme,
             'completeUrl' => route('elavon.checkoutjs.complete', $publicId),
+            'walletUrls' => [
+                'appleSession' => route('elavon.checkoutjs.wallet.apple.session', $publicId),
+                'applePay' => route('elavon.checkoutjs.wallet.apple.pay', $publicId),
+                'googlePay' => route('elavon.checkoutjs.wallet.google.pay', $publicId),
+            ],
             'cancelUrl' => route('elavon.checkoutjs.cancel', $publicId),
         ]);
     }
@@ -123,19 +129,90 @@ class ElavonCheckoutJsController extends Controller
     }
 
     /**
-     * @return array{googlePay: bool, applePay: bool, applePayDomain: string}
+     * @return array{googlePay: bool, applePay: bool, applePayDomain: string, google: array<string, mixed>}
      */
     protected function wallets(ExternalOrder $order, ?PaymentMethodAccess $access): array
     {
         $test = session('elavon_checkoutjs_test');
 
         if (is_array($test) && (int) ($test['order_id'] ?? 0) === (int) $order->id && is_array($test['wallets'] ?? null)) {
-            return array_merge(CheckoutJsWallets::forPaymentMethodAccess(null), [
-                'googlePay' => (bool) ($test['wallets']['googlePay'] ?? false),
-                'applePay' => (bool) ($test['wallets']['applePay'] ?? false),
-            ]);
+            return CheckoutJsWallets::forPaymentMethodAccess(
+                $access,
+                (bool) ($test['wallets']['googlePay'] ?? false),
+                (bool) ($test['wallets']['applePay'] ?? false),
+            );
         }
 
         return CheckoutJsWallets::forPaymentMethodAccess($access);
+    }
+
+    public function appleSession(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->payableOrder($uuid);
+
+        $result = (new ElavonWalletGateway($order->paymentMethodAccess))
+            ->applePaySession((string) $request->input('initiativeContext', $request->getHost()));
+
+        return response()->json($result, $result['status'] ? 200 : 422);
+    }
+
+    public function applePay(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->payableOrder($uuid);
+        $validated = $request->validate(['payment' => ['required', 'array']]);
+
+        $result = (new ElavonWalletGateway($order->paymentMethodAccess))
+            ->chargeApplePay($validated['payment'], $this->orderAmount($order), (string) $order->currency);
+
+        return $this->walletResponse($order, $result);
+    }
+
+    public function googlePay(Request $request, string $uuid): JsonResponse
+    {
+        $order = $this->payableOrder($uuid);
+        $validated = $request->validate(['token' => ['required', 'string', 'json']]);
+
+        $result = (new ElavonWalletGateway($order->paymentMethodAccess))
+            ->chargeGooglePay($validated['token'], $this->orderAmount($order), (string) $order->currency);
+
+        return $this->walletResponse($order, $result);
+    }
+
+    /**
+     * @param  array{status: bool, transaction_id: ?string, message: ?string}  $result
+     */
+    protected function walletResponse(ExternalOrder $order, array $result): JsonResponse
+    {
+        $payment = new ApiElavonPayment($order);
+
+        if ($result['status'] && filled($result['transaction_id'])) {
+            $result = $payment->completeWalletPayment($result['transaction_id']);
+        } else {
+            $result['redirect_url'] = null;
+        }
+
+        return response()->json([
+            'status' => $result['status'],
+            'message' => $result['message'],
+            'redirect_url' => $result['redirect_url'],
+            'transaction_id' => $result['transaction_id'],
+        ], $result['status'] ? 200 : 422);
+    }
+
+    /**
+     * The amount always comes from the order, never from the browser.
+     */
+    protected function orderAmount(ExternalOrder $order): string
+    {
+        return number_format((float) $order->amount, 2, '.', '');
+    }
+
+    protected function payableOrder(string $uuid): ExternalOrder
+    {
+        $order = $this->findOrder($uuid);
+
+        abort_unless(strtoupper((string) $order->status) === 'PENDING' && $order->paymentMethodAccess, 422);
+
+        return $order;
     }
 }

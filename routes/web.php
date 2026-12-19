@@ -110,6 +110,9 @@ Route::get('pay/elavon/shop/{uuid}/cancel', [ShopElavonCheckoutJsController::cla
 Route::get('pay/elavon/{uuid}', [ElavonCheckoutJsController::class, 'show'])->name('elavon.checkoutjs.pay');
 Route::post('pay/elavon/{uuid}/complete', [ElavonCheckoutJsController::class, 'complete'])->name('elavon.checkoutjs.complete');
 Route::get('pay/elavon/{uuid}/cancel', [ElavonCheckoutJsController::class, 'cancel'])->name('elavon.checkoutjs.cancel');
+Route::post('pay/elavon/{uuid}/wallet/apple-pay/session', [ElavonCheckoutJsController::class, 'appleSession'])->name('elavon.checkoutjs.wallet.apple.session');
+Route::post('pay/elavon/{uuid}/wallet/apple-pay/pay', [ElavonCheckoutJsController::class, 'applePay'])->name('elavon.checkoutjs.wallet.apple.pay');
+Route::post('pay/elavon/{uuid}/wallet/google-pay/pay', [ElavonCheckoutJsController::class, 'googlePay'])->name('elavon.checkoutjs.wallet.google.pay');
 Route::group(['controller' => CallbackController::class, 'prefix' => 'callback', 'as' => 'callback.'], function () {
     Route::get('/payment/{paymentId}/{order}/success', 'paymentSuccess')->name('payment.success');
     Route::get('/payment/{paymentId}/{order}/cancel', 'paymentCanceled')->name('payment.cancel');

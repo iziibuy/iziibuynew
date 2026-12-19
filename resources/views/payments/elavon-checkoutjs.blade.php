@@ -2,7 +2,10 @@
     $previewMode = $previewMode ?? false;
     $companyNameFallback = $companyNameFallback ?? $companyName;
     $subscriptionIntervalDays = $subscriptionIntervalDays ?? null;
-    $wallets = $wallets ?? ['googlePay' => false, 'applePay' => false, 'applePayDomain' => ''];
+    $wallets = $wallets ?? ['googlePay' => false, 'applePay' => false, 'applePayDomain' => '', 'google' => []];
+    $walletUrls = $walletUrls ?? [];
+    $walletAmount = isset($order) ? number_format((float) $order->amount, 2, '.', '') : '0.00';
+    $walletCurrency = isset($order) ? strtoupper((string) $order->currency) : '';
     $showWallets = ! $previewMode && ! $subscriptionIntervalDays && ($wallets['googlePay'] || $wallets['applePay']);
 @endphp
 <!DOCTYPE html>
@@ -727,6 +730,8 @@
         .wallets-divider { align-items: center; color: #6b7a73; display: flex; font-size: 13px; gap: 12px; margin-top: 4px; }
         .wallets-divider::before, .wallets-divider::after { background: #dfe6e2; content: ''; flex: 1; height: 1px; }
         .wallet-button { min-height: 0; }
+        .apple-pay-native { -webkit-appearance: -apple-pay-button; -apple-pay-button-type: pay; -apple-pay-button-style: black; background: #000; border: 0; border-radius: 8px; cursor: pointer; height: 48px; width: 100%; }
+        .wallet-button.hidden { display: none; }
 
         @keyframes shimmer {
             0% { background-position: 200% 0; }
@@ -1027,6 +1032,13 @@
             const completeUrl = @json($completeUrl);
             const tokenizeCard = @json((bool) $subscriptionIntervalDays);
             const wallets = @json($showWallets ? $wallets : null);
+            const walletUrls = @json($walletUrls);
+            const walletOrder = {
+                amount: @json($walletAmount),
+                currency: @json($walletCurrency),
+                label: @json($companyName),
+                countryCode: 'NO',
+            };
             const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
             const billTo = {
                 fullName: @json($order->customer_name),
@@ -1041,7 +1053,6 @@
 
             const form = document.getElementById('checkout-form');
             const walletsEl = document.getElementById('wallets');
-            const walletFieldTypes = ['googlePayButton', 'applePayButton'];
             const skeleton = document.getElementById('fields-skeleton');
             const payButton = document.getElementById('pay-button');
             const statusEl = document.getElementById('status');
@@ -1151,23 +1162,6 @@
             }
 
             function messageHandler(message) {
-                if (wallets && walletFieldTypes.includes(message.fieldType)) {
-                    console.info('[CheckoutJS wallet]', message);
-                }
-
-                if (walletFieldTypes.includes(message.fieldType)) {
-                    if (message.type === 'fieldLoaded' && walletsEl) {
-                        walletsEl.classList.remove('hidden');
-                    }
-
-                    if (message.type === 'error') {
-                        setPaying(false);
-                        setStatus(message.message || 'Wallet payment failed. Please try again or use a card.', 'error');
-
-                        return;
-                    }
-                }
-
                 if (message.type === 'fieldFocusChanged' || (message.fieldType && typeof message.isFocused === 'boolean' && message.type !== 'fieldValueChanged' && message.type !== 'fieldValidityChanged')) {
                     markFieldFocus(message.fieldType, message.isFocused === true);
                     if (message.isFocused === true && elavonHostedFields) {
@@ -1246,34 +1240,12 @@
                     return;
                 }
 
-                console.info('[CheckoutJS wallet] config', wallets);
-
                 const fields = {
                     cardholderName: { wrapperId: 'cardholder-name', className: 'field-height' },
                     cardNumber: { wrapperId: 'card-number', className: 'stripe-input' },
                     cardExpirationDate: { wrapperId: 'card-exp-date', className: 'stripe-input' },
                     cardCvv: { wrapperId: 'card-cvv', className: 'stripe-input' },
                 };
-
-                if (wallets && wallets.googlePay) {
-                    fields.googlePayButton = {
-                        wrapperId: 'google-pay-button',
-                        buttonColor: 'black',
-                        buttonType: 'pay',
-                        buttonSizeMode: 'fill',
-                        buttonLocale: document.documentElement.lang.slice(0, 2) || 'en',
-                    };
-                }
-
-                if (wallets && wallets.applePay) {
-                    fields.applePayButton = {
-                        wrapperId: 'apple-pay-button',
-                        registeredDomain: wallets.applePayDomain,
-                        buttonstyle: 'black',
-                        type: 'pay',
-                        locale: document.documentElement.lang || 'en-US',
-                    };
-                }
 
                 elavonHostedFields = new window.ElavonHostedFields({
                     sessionId: sessionId,
@@ -1337,6 +1309,181 @@
                     shopperEmailAddress: shopperEmailAddress,
                 });
             });
+
+            function postWallet(url, body) {
+                return fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                    },
+                    body: JSON.stringify(body),
+                }).then(async (response) => ({ ok: response.ok, data: await response.json().catch(() => ({})) }));
+            }
+
+            function finishWallet(result) {
+                if (result.ok && result.data.status && result.data.redirect_url) {
+                    window.location.href = result.data.redirect_url;
+
+                    return true;
+                }
+
+                setPaying(false);
+                setStatus(result.data.message || 'Wallet payment failed. Please try again or use a card.', 'error');
+
+                return false;
+            }
+
+            function showWalletButton(element) {
+                element.classList.remove('hidden');
+                walletsEl.classList.remove('hidden');
+            }
+
+            function initializeApplePay() {
+                const element = document.getElementById('apple-pay-button');
+
+                if (!element || !window.ApplePaySession || !ApplePaySession.canMakePayments()) {
+                    return;
+                }
+
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'apple-pay-native';
+                button.setAttribute('aria-label', 'Apple Pay');
+                element.appendChild(button);
+                element.classList.add('hidden');
+
+                button.addEventListener('click', () => {
+                    const session = new ApplePaySession(3, {
+                        countryCode: walletOrder.countryCode,
+                        currencyCode: walletOrder.currency,
+                        supportedNetworks: ['visa', 'masterCard', 'amex'],
+                        merchantCapabilities: ['supports3DS'],
+                        total: { label: walletOrder.label, amount: walletOrder.amount },
+                    });
+
+                    session.onvalidatemerchant = async () => {
+                        const result = await postWallet(walletUrls.appleSession, { initiativeContext: window.location.hostname })
+                            .catch(() => null);
+
+                        if (!result || !result.ok || !result.data.status || !result.data.paymentSession) {
+                            session.abort();
+                            setStatus((result && result.data.message) || 'Apple Pay is not available right now.', 'error');
+
+                            return;
+                        }
+
+                        session.completeMerchantValidation(result.data.paymentSession);
+                    };
+
+                    session.onpaymentauthorized = async (event) => {
+                        setPaying(true);
+                        const result = await postWallet(walletUrls.applePay, { payment: event.payment })
+                            .catch(() => ({ ok: false, data: {} }));
+                        const succeeded = finishWallet(result);
+                        session.completePayment(succeeded ? ApplePaySession.STATUS_SUCCESS : ApplePaySession.STATUS_FAILURE);
+                    };
+
+                    session.begin();
+                });
+
+                showWalletButton(element);
+            }
+
+            function initializeGooglePay() {
+                const element = document.getElementById('google-pay-button');
+
+                if (!element) {
+                    return;
+                }
+
+                const google = wallets.google || {};
+                const apiVersion = { apiVersion: 2, apiVersionMinor: 0 };
+                const baseCardMethod = {
+                    type: 'CARD',
+                    parameters: {
+                        allowedAuthMethods: google.authMethods || ['PAN_ONLY', 'CRYPTOGRAM_3DS'],
+                        allowedCardNetworks: ['VISA', 'MASTERCARD', 'AMEX'],
+                    },
+                };
+                const cardMethod = {
+                    ...baseCardMethod,
+                    tokenizationSpecification: {
+                        type: 'PAYMENT_GATEWAY',
+                        parameters: { gateway: google.gateway, gatewayMerchantId: google.gatewayMerchantId },
+                    },
+                };
+
+                if (google.environment === 'PRODUCTION' && !google.merchantId) {
+                    return;
+                }
+
+                const script = document.createElement('script');
+                script.async = true;
+                script.src = 'https://pay.google.com/gp/p/js/pay.js';
+                script.onload = async () => {
+                    try {
+                        const client = new window.google.payments.api.PaymentsClient({ environment: google.environment });
+                        const ready = await client.isReadyToPay({ ...apiVersion, allowedPaymentMethods: [baseCardMethod] });
+
+                        if (!ready.result) {
+                            return;
+                        }
+
+                        element.classList.add('hidden');
+                        element.appendChild(client.createButton({
+                            buttonType: 'pay',
+                            buttonSizeMode: 'fill',
+                            allowedPaymentMethods: [baseCardMethod],
+                            onClick: async () => {
+                                try {
+                                    const merchantInfo = { merchantName: google.merchantName };
+                                    if (google.merchantId) {
+                                        merchantInfo.merchantId = google.merchantId;
+                                    }
+
+                                    const paymentData = await client.loadPaymentData({
+                                        ...apiVersion,
+                                        allowedPaymentMethods: [cardMethod],
+                                        merchantInfo,
+                                        transactionInfo: {
+                                            totalPriceStatus: 'FINAL',
+                                            totalPrice: walletOrder.amount,
+                                            currencyCode: walletOrder.currency,
+                                            countryCode: walletOrder.countryCode,
+                                        },
+                                    });
+
+                                    setPaying(true);
+                                    finishWallet(await postWallet(walletUrls.googlePay, {
+                                        token: paymentData.paymentMethodData.tokenizationData.token,
+                                    }).catch(() => ({ ok: false, data: {} })));
+                                } catch (error) {
+                                    if (error.statusCode !== 'CANCELED') {
+                                        setPaying(false);
+                                        setStatus('Google Pay failed. Please try again or use a card.', 'error');
+                                    }
+                                }
+                            },
+                        }));
+                        showWalletButton(element);
+                    } catch (error) {
+                        console.warn('Google Pay unavailable', error);
+                    }
+                };
+                document.head.appendChild(script);
+            }
+
+            if (wallets) {
+                if (wallets.applePay) {
+                    initializeApplePay();
+                }
+
+                if (wallets.googlePay) {
+                    initializeGooglePay();
+                }
+            }
 
             initializeHostedFields();
         })();

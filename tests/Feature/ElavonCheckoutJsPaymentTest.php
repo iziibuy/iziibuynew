@@ -14,6 +14,7 @@ use Database\Seeders\RoleSeeder;
 use Filament\Actions\EditAction;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -209,6 +210,58 @@ it('adds apple pay and google pay buttons only when enabled on the plugin', func
         ->assertSee('id="google-pay-button"', false)
         ->assertSee('id="apple-pay-button"', false)
         ->assertSee('pay.example.com', false);
+});
+
+it('completes the order after an approved google pay payment using the order amount', function (): void {
+    [, $access, $api] = createCheckoutJsPlugin();
+    $order = createCheckoutJsOrder($access, $api);
+    $publicId = $order->uuid ?? $order->ulid;
+
+    Http::fake([
+        '*/google-pay-payments' => Http::response(['id' => 'gpp_1'], 201),
+        '*/transactions' => Http::response(['id' => 'txn_1', 'state' => 'captured', 'failures' => []], 201),
+    ]);
+
+    $this->postJson(route('elavon.checkoutjs.wallet.google.pay', $publicId), ['token' => '{"signature":"x"}', 'amount' => 0.01])
+        ->assertSuccessful()
+        ->assertJsonPath('status', true)
+        ->assertJsonPath('transaction_id', 'txn_1');
+
+    Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/transactions')
+        && $request['total']['amount'] === '199.00'
+        && $request['total']['currencyCode'] === 'NOK');
+
+    expect($order->fresh()->status)->toBe('COMPLETED');
+});
+
+it('keeps the order pending when google pay is declined', function (): void {
+    [, $access, $api] = createCheckoutJsPlugin();
+    $order = createCheckoutJsOrder($access, $api);
+
+    Http::fake([
+        '*/google-pay-payments' => Http::response(['id' => 'gpp_1'], 201),
+        '*/transactions' => Http::response(['id' => 'txn_1', 'state' => 'declined', 'failures' => []], 201),
+    ]);
+
+    $this->postJson(route('elavon.checkoutjs.wallet.google.pay', $order->uuid ?? $order->ulid), ['token' => '{"signature":"x"}'])
+        ->assertStatus(422)
+        ->assertJsonPath('status', false);
+
+    expect($order->fresh()->status)->toBe('PENDING');
+});
+
+it('returns the apple pay merchant session from elavon', function (): void {
+    [, $access, $api] = createCheckoutJsPlugin();
+    $order = createCheckoutJsOrder($access, $api);
+
+    Http::fake([
+        '*/accounts' => Http::response(['items' => [['id' => 'acc_1']]]),
+        '*/apple-pay-payment-sessions' => Http::response(['paymentSession' => '{"displayName":"Shop"}'], 201),
+    ]);
+
+    $this->postJson(route('elavon.checkoutjs.wallet.apple.session', $order->uuid ?? $order->ulid), ['initiativeContext' => 'iziibuy.com'])
+        ->assertSuccessful()
+        ->assertJsonPath('paymentSession.displayName', 'Shop');
 });
 
 it('does not render checkoutjs page for hosted-mode buttons', function (): void {

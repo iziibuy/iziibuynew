@@ -47,6 +47,18 @@ return [
     | use credentials.production vs credentials.sandbox based on the record flag —
     | not the merchant's own Elavon keys.
     */
+    // Google Pay in CheckoutJS (tokens are sent to Elavon, so the plugin's own Elavon keys are used).
+    'google_pay' => [
+        // TEST or PRODUCTION. Empty: TEST for plugins in test mode, otherwise PRODUCTION.
+        'environment' => env('GOOGLE_PAY_ENVIRONMENT'),
+        // Issued by the Google Pay & Wallet Console; required in PRODUCTION.
+        'merchant_id' => env('GOOGLE_PAY_MERCHANT_ID'),
+        'merchant_name' => env('GOOGLE_PAY_MERCHANT_NAME'),
+        // Empty: the plugin's Elavon merchant alias is used.
+        'gateway_merchant_id' => env('GOOGLE_PAY_GATEWAY_MERCHANT_ID'),
+        'auth_methods' => explode(',', env('GOOGLE_PAY_AUTH_METHODS', 'PAN_ONLY,CRYPTOGRAM_3DS')),
+    ],
+
     'enterprise_elavon' => [
         'credentials' => [
             'production' => [
