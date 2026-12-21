@@ -44,6 +44,7 @@ Route::middleware('ExternalPaid')->group(function () {
     Route::post('/button-payment/{paymentApi}/checkout-design', [CheckoutDesignController::class, 'updateButton'])->name('checkoutDesign.update');
     Route::get('/button-payment/create', [ButtonPaymentController::class, 'create'])->name('buttonPayment.create');
     Route::post('/button-payment/store', [ButtonPaymentController::class, 'store'])->name('buttonPayment.store');
+    Route::get('/button-payment/{paymentApi}/order/{order}', [ButtonPaymentController::class, 'showOrder'])->name('buttonPayment.order.show');
     Route::delete('/button-payment/{paymentApi}/order/{order}/cancel', [ButtonPaymentController::class, 'cancelOrder'])->name('buttonPayment.cancel');
     Route::delete('/button-payment/{paymentApi}/subscription/{subscription}/cancel', [ButtonPaymentController::class, 'cancelSubscription'])->name('buttonPayment.subscription.cancel');
 

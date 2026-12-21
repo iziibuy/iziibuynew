@@ -139,7 +139,11 @@
                     <tbody>
                         @forelse ($orders as $order)
                             <tr>
-                                <td class="fw-semibold">{{ $order->id }}</td>
+                                <td class="fw-semibold">
+                                    <a href="{{ route('external.buttonPayment.order.show', ['paymentApi' => $paymentApi, 'order' => $order->id]) }}">
+                                        {{ $order->id }}
+                                    </a>
+                                </td>
                                 <td>{{ $order->orderId ?? '—' }}</td>
                                 <td><span class="font-monospace">{{ $order->payment_id ?? '—' }}</span></td>
                                 <td>
@@ -181,7 +185,11 @@
                                     {{ $paidAt?->format('Y-m-d H:i') ?? '—' }}
                                 </td>
                                 <td>{{ $order->created_at?->format('Y-m-d H:i') ?? '—' }}</td>
-                                <td>
+                                <td class="text-nowrap">
+                                    <a href="{{ route('external.buttonPayment.order.show', ['paymentApi' => $paymentApi, 'order' => $order->id]) }}"
+                                        class="btn btn-outline-primary btn-sm">
+                                        {{ __('View') }}
+                                    </a>
                                     @if (strtoupper($order->status ?? 'PENDING') === 'PENDING')
                                         <form
                                             action="{{ route('external.buttonPayment.cancel', ['paymentApi' => $paymentApi, 'order' => $order->id]) }}"
@@ -193,8 +201,6 @@
                                                 {{ __('Cancel') }}
                                             </button>
                                         </form>
-                                    @else
-                                        <span class="text-muted">—</span>
                                     @endif
                                 </td>
                             </tr>

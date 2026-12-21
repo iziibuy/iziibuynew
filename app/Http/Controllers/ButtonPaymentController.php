@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\View\View;
 
 class ButtonPaymentController extends Controller
 {
@@ -226,6 +227,26 @@ class ButtonPaymentController extends Controller
         return redirect()
             ->route('external.buttonPayment.view', $paymentApi)
             ->with('success', 'Subscription canceled.');
+    }
+
+    /**
+     * Show a single button-payment order with its payment link and details.
+     */
+    public function showOrder(PaymentApi $paymentApi, int $order): View
+    {
+        if ($paymentApi->payment_method_access_id != auth()->user()->paymentMethodAccess->id) {
+            abort(403);
+        }
+
+        $externalOrder = ExternalOrder::query()
+            ->where('id', $order)
+            ->where('api_id', $paymentApi->id)
+            ->firstOrFail();
+
+        return view('dashboard.external.button.order', [
+            'paymentApi' => $paymentApi,
+            'order' => $externalOrder,
+        ]);
     }
 
     public function cancelOrder(PaymentApi $paymentApi, $order)
